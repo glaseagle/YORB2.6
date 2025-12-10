@@ -71,5 +71,23 @@ export const FOOD_ASSETS = [
     shadowSize: 0.6,
     offsetY: 0.04,
   },
+  {
+    name: "GT3",
+    file: "CROPPEDREDGT3.ply",
+    scale: 0.3,
+    shadowSize: 0.8,
+  },
+  {
+    name: "Buttbook Cropped",
+    file: "ButtbookCROPPED.ply",
+    scale: 0.3,
+    shadowSize: 0.8,
+  },
+  {
+    name: "Greening Cropped",
+    file: "Greeningcropped.ply",
+    scale: 0.3,
+    shadowSize: 0.8,
+  },
 ];
 export const FOOD_URL = "/examples/assets/splats/food/";

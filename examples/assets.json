@@ -7,6 +7,10 @@
     "url": "https://sparkjs.dev/assets/splats/food/branzino-amarin.spz",
     "directory": "splats/food"
   },
+  "CROPPEDREDGT3.ply": {
+    "url": "/examples/assets/splats/food/CROPPEDREDGT3.ply",
+    "directory": "splats/food"
+  },
   "burger-from-amboy.spz": {
     "url": "https://sparkjs.dev/assets/splats/food/burger-from-amboy.spz",
     "directory": "splats/food"
@@ -14,6 +18,26 @@
   "butterfly.png": {
     "url": "https://sparkjs.dev/assets/images/butterfly.png",
     "directory": "images"
+  },
+  "camera_path2.glb": {
+    "url": "/examples/assets/camera_path2.glb",
+    "directory": "."
+  },
+  "testbezier.glb": {
+    "url": "/examples/assets/testbezier.glb",
+    "directory": "."
+  },
+  "camera_path.glb": {
+    "url": "/examples/assets/camera_path.glb",
+    "directory": "."
+  },
+  "ButtbookCROPPED.ply": {
+    "url": "/examples/assets/splats/food/ButtbookCROPPED.ply",
+    "directory": "splats/food"
+  },
+  "Greeningcropped.ply": {
+    "url": "/examples/assets/splats/food/Greeningcropped.ply",
+    "directory": "splats/food"
   },
   "fly.spz": {
     "url": "https://sparkjs.dev/assets/splats/fly.spz",
@@ -78,6 +102,14 @@
   "gyro.spz": {
     "url": "https://sparkjs.dev/assets/splats/food/gyro.spz",
     "directory": "splats/food"
+  },
+  "itpfloorWeb.glb": {
+    "url": "/examples/assets/models/itpfloorWeb.glb",
+    "directory": "models"
+  },
+  "itpfloorWebattempt2.glb": {
+    "url": "/examples/assets/models/itpfloorWebattempt2.glb",
+    "directory": "models"
   },
   "heart.png": {
     "url": "https://sparkjs.dev/assets/images/heart.png",

@@ -13,10 +13,60 @@
   <div id="menu">
     <div class="border">
       <div class="border">
-        <h3>Tipatat's Splat Restaurant</h3>
+        <label class="rotation-toggle">
+          <span>Camera Speed</span>
+          <input type="range" id="camera_speed_slider" min="0.005" max="0.1" step="0.005" value="0.02" />
+        </label>
+        <label class="rotation-toggle">
+          <span>Path Scale</span>
+          <input type="range" id="camera_path_scale_slider" min="0.5" max="2.0" step="0.05" value="1" />
+        </label>
+        <label class="rotation-toggle">
+          <span>Path Height</span>
+          <input type="range" id="camera_path_height_slider" min="-1.5" max="1.5" step="0.05" value="0" />
+        </label>
+        <label class="rotation-toggle">
+          <span>Path Rotation</span>
+          <input type="range" id="camera_path_rotation_slider" min="0" max="360" step="1" value="0" />
+        </label>
+        <label class="rotation-toggle">
+          <span>Splat Scale</span>
+          <input type="number" id="splat_scale_slider" min="0.1" max="5.0" step="0.05" value="1" />
+        </label>
+        <label class="rotation-toggle">
+          <span>Splat Height</span>
+          <input type="number" id="splat_height_slider" min="-2.0" max="2.0" step="0.01" value="0" />
+        </label>
+        <label class="rotation-toggle">
+          <span>Splat Rotation</span>
+          <input type="range" id="splat_rotation_slider" min="0" max="360" step="1" value="0" />
+        </label>
+        <label class="rotation-toggle">
+          <input type="checkbox" id="camera_path_toggle" />
+          Show Camera Path
+        </label>
+        <label class="rotation-toggle">
+          <input type="checkbox" id="camera_follow_toggle" />
+          Camera Follow Mode
+        </label>
+        <label class="rotation-toggle">
+          <input type="checkbox" id="camera_scroll_toggle" />
+          Camera Scroll Mode
+        </label>
+        <label class="rotation-toggle">
+          <input type="checkbox" id="rotation_toggle" />
+          Continuous Rotation
+        </label>
+        <label class="rotation-toggle">
+          <input type="checkbox" id="zoom_limit_toggle" />
+          Disable Zoom Limit
+        </label>
+        <h3>Michael's Splat Archive</h3>
         <h1> Menu </h1>
         <h2>CHEF SPECIALS</h2>
         <div id="menu_list"></div>
+        <h2>Table Models</h2>
+        <div id="model_list"></div>
         <h2>Food scans by <a href="https://x.com/tipatat" target="_blank">Tipatat</a></h2>
       </div>
     </div>
@@ -32,23 +82,220 @@
     </script>
   <script type="module">
     import * as THREE from "three";
-    import { SplatMesh } from "@sparkjsdev/spark";
+    import { PackedSplats, SplatMesh } from "@sparkjsdev/spark";
     import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
     import { EXRLoader } from "three/addons/loaders/EXRLoader.js";
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
     import { FOOD_ASSETS, FOOD_URL } from './food.js';
+    import { MODEL_ASSETS } from './models.js';
     import { getAssetFileURL } from "/examples/js/get-asset-url.js";
     import { preloadSplats } from "/examples/js/preloader.js";
+
+    const foodListElement = document.getElementById('menu_list');
+    const modelListElement = document.getElementById('model_list');
+    const rotationToggle = document.getElementById('rotation_toggle');
+    const cameraSpeedSlider = document.getElementById('camera_speed_slider');
+    const cameraPathScaleSlider = document.getElementById('camera_path_scale_slider');
+    const cameraPathHeightSlider = document.getElementById('camera_path_height_slider');
+    const cameraPathRotationSlider = document.getElementById('camera_path_rotation_slider');
+    const splatScaleSlider = document.getElementById('splat_scale_slider');
+    const splatHeightSlider = document.getElementById('splat_height_slider');
+    const splatRotationSlider = document.getElementById('splat_rotation_slider');
+    const cameraPathToggle = document.getElementById('camera_path_toggle');
+    const cameraFollowToggle = document.getElementById('camera_follow_toggle');
+    const cameraScrollToggle = document.getElementById('camera_scroll_toggle');
+    const zoomLimitToggle = document.getElementById('zoom_limit_toggle');
+    const foodMenuItems = [];
+    const modelMenuItems = [];
+    const stampedSplats = [];
+    let autoRotateEnabled = false;
+    let rotationAngle = 0;
+    let lastRotationTime = null;
+    let lastFrameTime = null;
+    const MOVE_SPEED_UNITS_PER_SEC = 1.0;
+    const DEFAULT_MAX_CAMERA_DISTANCE = 2.3;
+    const activeMovement = {
+      ArrowUp: false,
+      ArrowDown: false,
+      ArrowLeft: false,
+      ArrowRight: false,
+    };
+    let tableBaseY = 0;
+    let cameraFollowEnabled = false;
+    let cameraPathCurve = null;
+    let cameraPathPoints = null;
+    let cameraPathLine = null;
+    let cameraFollowProgress = 0;
+    let cameraFollowSpeed = 0.02;
+    let cameraPathScale = 1.0;
+    let cameraPathHeight = 0;
+    let cameraPathRotationDeg = 0;
+    let cameraScrollEnabled = false;
+    let cameraScrollVelocity = 0;
+    let splatScale = 1.0;
+    let splatHeight = 0;
+    let splatRotationDeg = 0;
+    const CAMERA_SCROLL_INPUT_SCALE = 0.000028;
+    const CAMERA_SCROLL_DAMPING = 0.9;
+    const CAMERA_SCROLL_EPSILON = 1e-6;
+    const CAMERA_LOOK_AHEAD_OFFSET = 0.01;
+    const CAMERA_PATH_ASSET_FILES = ["testbezier.glb", "camera_path2.glb", "camera_path.glb"];
+    const CAMERA_PATH_NODE_NAMES = ["testbezier", "camera_path2", "camera_path"];
+
+    if (rotationToggle) {
+      rotationToggle.addEventListener('change', () => {
+        autoRotateEnabled = rotationToggle.checked;
+        if (!autoRotateEnabled) {
+          applySplatTransforms();
+        }
+      });
+    }
+
+    if (cameraSpeedSlider) {
+      const initialSpeed = parseFloat(cameraSpeedSlider.value);
+      if (!Number.isNaN(initialSpeed)) {
+        cameraFollowSpeed = initialSpeed;
+      }
+      cameraSpeedSlider.addEventListener('input', () => {
+        const nextSpeed = parseFloat(cameraSpeedSlider.value);
+        if (!Number.isNaN(nextSpeed)) {
+          cameraFollowSpeed = nextSpeed;
+        }
+      });
+    }
+
+    if (cameraPathScaleSlider) {
+      const initialScale = parseFloat(cameraPathScaleSlider.value);
+      if (!Number.isNaN(initialScale)) {
+        cameraPathScale = initialScale;
+      }
+      cameraPathScaleSlider.addEventListener('input', () => {
+        const nextScale = parseFloat(cameraPathScaleSlider.value);
+        if (Number.isNaN(nextScale)) {
+          return;
+        }
+        cameraPathScale = nextScale;
+        if (cameraPathCurve) {
+          rebuildCameraPathCurve();
+        }
+      });
+    }
+
+    if (cameraPathHeightSlider) {
+      const initialHeight = parseFloat(cameraPathHeightSlider.value);
+      if (!Number.isNaN(initialHeight)) {
+        cameraPathHeight = initialHeight;
+      }
+      cameraPathHeightSlider.addEventListener('input', () => {
+        const nextHeight = parseFloat(cameraPathHeightSlider.value);
+        if (Number.isNaN(nextHeight)) {
+          return;
+        }
+        cameraPathHeight = nextHeight;
+        if (cameraPathCurve) {
+          rebuildCameraPathCurve();
+        }
+      });
+    }
+
+    if (cameraPathRotationSlider) {
+      const initialRotation = parseFloat(cameraPathRotationSlider.value);
+      if (!Number.isNaN(initialRotation)) {
+        cameraPathRotationDeg = initialRotation;
+      }
+      cameraPathRotationSlider.addEventListener('input', () => {
+        const nextRotation = parseFloat(cameraPathRotationSlider.value);
+        if (Number.isNaN(nextRotation)) {
+          return;
+        }
+        cameraPathRotationDeg = nextRotation;
+        if (cameraPathCurve) {
+          rebuildCameraPathCurve();
+        }
+      });
+    }
+
+    if (splatScaleSlider) {
+      const initialSplatScale = parseFloat(splatScaleSlider.value);
+      if (!Number.isNaN(initialSplatScale)) splatScale = initialSplatScale;
+      splatScaleSlider.addEventListener('input', () => {
+        const next = parseFloat(splatScaleSlider.value);
+        if (Number.isNaN(next)) return;
+        splatScale = next;
+        applySplatTransforms();
+      });
+    }
+
+    if (splatHeightSlider) {
+      const initialHeight = parseFloat(splatHeightSlider.value);
+      if (!Number.isNaN(initialHeight)) splatHeight = initialHeight;
+      splatHeightSlider.addEventListener('input', () => {
+        const next = parseFloat(splatHeightSlider.value);
+        if (Number.isNaN(next)) return;
+        splatHeight = next;
+        applySplatTransforms();
+      });
+    }
+
+    if (splatRotationSlider) {
+      const initialRotation = parseFloat(splatRotationSlider.value);
+      if (!Number.isNaN(initialRotation)) splatRotationDeg = initialRotation;
+      splatRotationSlider.addEventListener('input', () => {
+        const next = parseFloat(splatRotationSlider.value);
+        if (Number.isNaN(next)) return;
+        splatRotationDeg = next;
+        applySplatTransforms();
+      });
+    }
+
+    window.addEventListener('keydown', (event) => {
+      if (event.key in activeMovement) {
+        event.preventDefault();
+        activeMovement[event.key] = true;
+        return;
+      }
+      if (event.code === "Space") {
+        event.preventDefault();
+        stampCurrentSplat();
+      }
+    });
+
+    window.addEventListener('keyup', (event) => {
+      if (event.key in activeMovement) {
+        event.preventDefault();
+        activeMovement[event.key] = false;
+      }
+    });
+    window.addEventListener('wheel', (event) => {
+      if (!cameraScrollEnabled || !cameraPathCurve) {
+        return;
+      }
+      event.preventDefault();
+      cameraScrollVelocity += -event.deltaY * CAMERA_SCROLL_INPUT_SCALE;
+    }, { passive: false });
 
     // Add food items to the menu
     FOOD_ASSETS.forEach((food, i) => {
       const el = document.createElement("a");
       el.textContent = food.name;
       el.href = 'javascript:;';
-      el.addEventListener('click', async function () {
+      el.addEventListener('click', () => {
         switchToFood(i);
       });
-      document.getElementById('menu_list').appendChild(el);
+      foodListElement.appendChild(el);
+      foodMenuItems.push(el);
+    });
+
+    // Add table/model items
+    MODEL_ASSETS.forEach((model, i) => {
+      const el = document.createElement("a");
+      el.textContent = model.name;
+      el.href = 'javascript:;';
+      el.addEventListener('click', () => {
+        switchTableModel(i);
+      });
+      modelListElement.appendChild(el);
+      modelMenuItems.push(el);
     });
 
     // Setup mobile menu button
@@ -79,21 +326,89 @@
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.set(0.2, 0, 0);
     controls.minDistance = 0.8;
-    controls.maxDistance = 2.3;
+    controls.maxDistance = DEFAULT_MAX_CAMERA_DISTANCE;
     controls.enablePan = false;
     controls.update();
+
+    if (cameraFollowToggle) {
+      cameraFollowToggle.addEventListener('change', async () => {
+        if (cameraFollowToggle.checked) {
+          const curve = await loadCameraPathCurve();
+          if (!curve) {
+            cameraFollowToggle.checked = false;
+            return;
+          }
+          cameraFollowProgress = 0;
+          cameraFollowEnabled = true;
+          cameraScrollEnabled = false;
+          cameraScrollVelocity = 0;
+          if (cameraScrollToggle) cameraScrollToggle.checked = false;
+          controls.enabled = false;
+        } else {
+          cameraFollowEnabled = false;
+          controls.enabled = true;
+        }
+      });
+    }
+
+    if (cameraScrollToggle) {
+      cameraScrollToggle.addEventListener('change', async () => {
+        if (cameraScrollToggle.checked) {
+          const curve = await loadCameraPathCurve();
+          if (!curve) {
+            cameraScrollToggle.checked = false;
+            return;
+          }
+          cameraScrollEnabled = true;
+          cameraFollowEnabled = false;
+          cameraScrollVelocity = 0;
+          if (cameraFollowToggle) cameraFollowToggle.checked = false;
+          controls.enabled = false;
+        } else {
+          cameraScrollEnabled = false;
+          cameraScrollVelocity = 0;
+          controls.enabled = true;
+        }
+      });
+    }
+
+    if (zoomLimitToggle) {
+      zoomLimitToggle.addEventListener('change', () => {
+        if (zoomLimitToggle.checked) {
+          controls.maxDistance = Infinity;
+        } else {
+          controls.maxDistance = DEFAULT_MAX_CAMERA_DISTANCE;
+          clampCameraDistance();
+        }
+      });
+    }
+
+    if (cameraPathToggle) {
+      cameraPathToggle.addEventListener('change', async () => {
+        if (cameraPathToggle.checked) {
+          const curve = await loadCameraPathCurve();
+          if (!curve) {
+            cameraPathToggle.checked = false;
+            return;
+          }
+          if (cameraPathLine) {
+            cameraPathLine.visible = true;
+          }
+        } else if (cameraPathLine) {
+          cameraPathLine.visible = false;
+        }
+      });
+    }
 
 
     // Current and next food splats
     let food, nextFood;
     // Other items
     let table, shadow;
+    let currentTableModel = -1;
+    let tableRequestToken = 0;
 
-    // Add table
     const gltfLoader = new GLTFLoader();
-    const modelURL = await getAssetFileURL("table.glb");
-    const gltfTable = await gltfLoader.loadAsync(modelURL);
-    table = gltfTable.scene;
 
     // Transition length in frames.
     // Two transitions: one for fading out the old food, another for fading in the next one
@@ -110,22 +425,24 @@
     });
 
     async function init() {
-      // Setup lighting
-      const spotLight = new THREE.SpotLight(0xffcc88);
-      spotLight.position.set(0, 1, 0);
-      spotLight.castShadow = true;
-      spotLight.shadow.mapSize.width = 1024;
-      spotLight.shadow.mapSize.height = 1024;
-      spotLight.shadow.camera.near = 0.1;
-      spotLight.shadow.camera.far = 5;
-      spotLight.angle = 0.9;
-      spotLight.penumbra = 1;
-      spotLight.intensity = 3;
-      scene.add(spotLight);
+      const LIGHTING_ENABLED = false;
+      if (LIGHTING_ENABLED) {
+        const spotLight = new THREE.SpotLight(0xffcc88);
+        spotLight.position.set(0, 1, 0);
+        spotLight.castShadow = true;
+        spotLight.shadow.mapSize.width = 1024;
+        spotLight.shadow.mapSize.height = 1024;
+        spotLight.shadow.camera.near = 0.1;
+        spotLight.shadow.camera.far = 5;
+        spotLight.angle = 0.9;
+        spotLight.penumbra = 1;
+        spotLight.intensity = 3;
+        scene.add(spotLight);
 
-      const fillLight = new THREE.PointLight(0xffcc88, 0.2);
-      fillLight.position.set(0, 0, -3);
-      scene.add(fillLight);
+        const fillLight = new THREE.PointLight(0xffcc88, 0.2);
+        fillLight.position.set(0, 0, -3);
+        scene.add(fillLight);
+      }
 
       // Splats don't project shadows, so we add a cylinder below the spotlight to fake one ;)
       const geometry = new THREE.CylinderGeometry(0.45, 0.45, 0.04, 40, 1);
@@ -136,14 +453,9 @@
       shadow.position.set(0, 0.1, 0);
       scene.add(shadow);
 
-      // Set the table cloth to receive shadows
-      const tableCloth = table.children.find(item => item.name == 'cover');
-      tableCloth.receiveShadow = true;
-      scene.add(table);
-
       // Add floor
       const plane = new THREE.PlaneGeometry(10, 10);
-      const floormat = new THREE.MeshPhongMaterial({ color: 0x777777 });
+      const floormat = new THREE.MeshBasicMaterial({ color: 0x777777 });
       const floor = new THREE.Mesh(plane, floormat);
       floor.rotation.x = -Math.PI / 2;
       floor.position.set(0, -1.397, 0);
@@ -153,7 +465,9 @@
       document.getElementById('menu').classList.add('visible');
       if (IS_MOBILE) document.getElementById('mobile_button').classList.add('visible');
 
-      // Load first food by default
+      await applySkyboxEnvironment();
+      // Load defaults
+      await switchTableModel(0);
       switchToFood(0);
 
       // Start render loop
@@ -161,12 +475,44 @@
     }
 
     function animate(time) {
-      controls.update();
+      const deltaTimeMs = lastFrameTime === null ? 0 : time - lastFrameTime;
+      lastFrameTime = time;
+      const deltaSeconds = deltaTimeMs / 1000;
+      translateTable(deltaSeconds);
+
+      if (cameraFollowEnabled && cameraPathCurve) {
+        updateCameraFollow(deltaSeconds);
+      }
+      if (cameraScrollEnabled && cameraPathCurve && cameraScrollVelocity !== 0) {
+        advanceCameraAlongPath(cameraScrollVelocity * deltaSeconds);
+        const dampingFactor = Math.pow(CAMERA_SCROLL_DAMPING, deltaSeconds * 60);
+        cameraScrollVelocity *= dampingFactor;
+        if (Math.abs(cameraScrollVelocity) < CAMERA_SCROLL_EPSILON) {
+          cameraScrollVelocity = 0;
+        }
+      }
+
+      if (!cameraFollowEnabled) {
+        controls.update();
+      }
       renderer.render(scene, camera);
-      const rotation = time / 10000;
-      table.rotation.y = rotation;
-      if (food) food.rotation.y = -rotation;
-      if (nextFood) nextFood.rotation.y = -rotation;
+      const foodManualRotation = getManualSplatRotation(food);
+      const nextFoodManualRotation = getManualSplatRotation(nextFood);
+      if (autoRotateEnabled) {
+        if (lastRotationTime === null) {
+          lastRotationTime = time;
+        }
+        const delta = time - lastRotationTime;
+        lastRotationTime = time;
+        rotationAngle += delta / 10000;
+        if (table) table.rotation.y = rotationAngle;
+        if (food) food.rotation.y = foodManualRotation - rotationAngle;
+        if (nextFood) nextFood.rotation.y = nextFoodManualRotation - rotationAngle;
+      } else {
+        lastRotationTime = null;
+        if (food) food.rotation.y = foodManualRotation;
+        if (nextFood) nextFood.rotation.y = nextFoodManualRotation;
+      }
 
 
       // fade out
@@ -199,6 +545,417 @@
       }
     };
 
+    function updateCameraFollow(deltaSeconds) {
+      advanceCameraAlongPath(deltaSeconds * cameraFollowSpeed);
+    }
+
+    function advanceCameraAlongPath(delta) {
+      cameraFollowProgress = (cameraFollowProgress + delta + 1) % 1;
+      const lookAheadProgress = (cameraFollowProgress + CAMERA_LOOK_AHEAD_OFFSET) % 1;
+      const nextPoint = cameraPathCurve.getPointAt(lookAheadProgress);
+      const currentPoint = cameraPathCurve.getPointAt(cameraFollowProgress);
+      camera.position.copy(currentPoint);
+      camera.lookAt(nextPoint);
+      controls.target.copy(nextPoint);
+    }
+
+    function clampCameraDistance() {
+      const offset = camera.position.clone().sub(controls.target);
+      const distance = offset.length();
+      if (distance > DEFAULT_MAX_CAMERA_DISTANCE) {
+        offset.setLength(DEFAULT_MAX_CAMERA_DISTANCE);
+        camera.position.copy(controls.target).add(offset);
+        controls.update();
+      }
+    }
+
+    async function applySkyboxEnvironment() {
+      try {
+        const skyboxURL = await getAssetFileURL("sky.jpeg");
+        if (!skyboxURL) {
+          throw new Error("Missing asset mapping for sky.jpeg");
+        }
+        const textureLoader = new THREE.TextureLoader();
+        const skyTexture = await textureLoader.loadAsync(skyboxURL);
+        skyTexture.mapping = THREE.EquirectangularReflectionMapping;
+        if ("colorSpace" in skyTexture) {
+          skyTexture.colorSpace = THREE.SRGBColorSpace;
+        } else {
+          skyTexture.encoding = THREE.sRGBEncoding;
+        }
+        const pmremGenerator = new THREE.PMREMGenerator(renderer);
+        const envTexture = pmremGenerator.fromEquirectangular(skyTexture).texture;
+        scene.background = skyTexture;
+        scene.environment = envTexture;
+        pmremGenerator.dispose();
+      } catch (error) {
+        console.error("Failed to apply HDRI skybox", error);
+      }
+    }
+
+    async function loadCameraPathCurve() {
+      if (cameraPathCurve) {
+        return cameraPathCurve;
+      }
+      for (const assetName of CAMERA_PATH_ASSET_FILES) {
+        const loadedCurve = await tryLoadCameraPathAsset(assetName);
+        if (loadedCurve) {
+          return loadedCurve;
+        }
+      }
+      console.error("Failed to load any camera path asset. Please verify the exported file contains geometry.");
+      return null;
+    }
+
+    async function tryLoadCameraPathAsset(assetName) {
+      try {
+        const pathURL = await getAssetFileURL(assetName);
+        if (!pathURL) {
+          throw new Error(`Missing asset mapping for ${assetName}`);
+        }
+        const gltf = await gltfLoader.loadAsync(pathURL);
+        const geometries = findCameraPathGeometries(gltf.scene);
+        if (!geometries.length) {
+          throw new Error("Camera path file does not contain a usable geometry.");
+        }
+        const aggregatedPoints = [];
+        geometries.forEach(({ geometry, isLine }) => {
+          const points = extractCurvePoints(geometry, isLine);
+          points.forEach(point => appendPointIfNew(aggregatedPoints, point));
+        });
+        ensureLoopClosure(aggregatedPoints);
+        if (aggregatedPoints.length < 2) {
+          throw new Error("Camera path requires at least two unique points.");
+        }
+        cameraPathPoints = aggregatedPoints;
+        rebuildCameraPathCurve();
+        console.info(`Loaded camera path from ${assetName}`);
+        return cameraPathCurve;
+      } catch (error) {
+        console.warn(`Unable to load ${assetName}`, error);
+        return null;
+      }
+    }
+
+    function rebuildCameraPathCurve() {
+      if (!cameraPathPoints) {
+        return;
+      }
+      const transformedPoints = transformCameraPathPoints();
+      cameraPathCurve = new THREE.CatmullRomCurve3(transformedPoints, true);
+      ensureCameraPathLine(transformedPoints);
+      if (cameraPathLine) {
+        cameraPathLine.visible = cameraPathToggle?.checked ?? false;
+      }
+    }
+
+    function transformCameraPathPoints() {
+      const rotationRad = THREE.MathUtils.degToRad(cameraPathRotationDeg);
+      const cos = Math.cos(rotationRad);
+      const sin = Math.sin(rotationRad);
+      return cameraPathPoints.map(original => {
+        const scaledX = original.x * cameraPathScale;
+        const scaledZ = original.z * cameraPathScale;
+        const rotatedX = scaledX * cos - scaledZ * sin;
+        const rotatedZ = scaledX * sin + scaledZ * cos;
+        return new THREE.Vector3(rotatedX, original.y + cameraPathHeight, rotatedZ);
+      });
+    }
+
+    function ensureCameraPathLine(points) {
+      if (!points) return;
+      if (cameraPathLine) {
+        cameraPathLine.geometry.dispose();
+        cameraPathLine.geometry = new THREE.BufferGeometry().setFromPoints(points);
+        return;
+      }
+      const geometry = new THREE.BufferGeometry().setFromPoints(points);
+      const material = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4 });
+      cameraPathLine = new THREE.LineLoop(geometry, material);
+      cameraPathLine.visible = cameraPathToggle?.checked ?? false;
+      scene.add(cameraPathLine);
+    }
+
+    function applySplatTransforms() {
+      if (food) applySplatTransform(food);
+      if (nextFood) applySplatTransform(nextFood);
+    }
+
+    function applySplatTransform(target) {
+      if (!target) {
+        return;
+      }
+      if (!target.userData) {
+        target.userData = {};
+      }
+      const baseScale = target.userData.baseScale ?? 1;
+      target.scale.setScalar(baseScale * splatScale);
+      const baseHeight = target.userData.baseHeight ?? 0;
+      target.position.y = baseHeight + splatHeight;
+      const baseRotation = target.userData.baseRotation ?? 0;
+      const manualRotation = baseRotation + THREE.MathUtils.degToRad(splatRotationDeg);
+      target.userData.manualRotation = manualRotation;
+      if (!autoRotateEnabled) {
+        target.rotation.y = manualRotation;
+      }
+    }
+
+    function getManualSplatRotation(target) {
+      return target?.userData?.manualRotation ?? 0;
+    }
+
+    function isCameraPathObjectName(name) {
+      if (!name) return false;
+      const lower = name.toLowerCase();
+      return CAMERA_PATH_NODE_NAMES.some(valid => lower === valid.toLowerCase());
+    }
+
+    function findCameraPathGeometries(root) {
+      const preferred = [];
+      const fallback = [];
+      root.traverse(child => {
+        if (!child.geometry || !child.geometry.attributes?.position) {
+          return;
+        }
+        const entry = { geometry: child.geometry, isLine: child.isLine === true };
+        if (child.isLine || isCameraPathObjectName(child.name)) {
+          preferred.push(entry);
+        } else if (child.isMesh) {
+          fallback.push(entry);
+        }
+      });
+      if (preferred.length > 0) {
+        return preferred;
+      }
+      return fallback;
+    }
+
+    function extractCurvePoints(geometry, treatAsLine) {
+      const positionAttr = geometry.attributes?.position;
+      if (!positionAttr) {
+        return [];
+      }
+      const points = [];
+      const temp = new THREE.Vector3();
+      if (treatAsLine && geometry.index) {
+        const indexArray = geometry.index.array;
+        for (let i = 0; i < indexArray.length; i++) {
+          const idx = indexArray[i];
+          temp.fromBufferAttribute(positionAttr, idx);
+          appendPointIfNew(points, temp);
+        }
+        ensureLoopClosure(points);
+        return points;
+      }
+      for (let i = 0; i < positionAttr.count; i++) {
+        temp.fromBufferAttribute(positionAttr, i);
+        appendPointIfNew(points, temp);
+      }
+      ensureLoopClosure(points);
+      return points;
+    }
+
+    function appendPointIfNew(points, point) {
+      if (points.length === 0 || !areVectorsNear(points[points.length - 1], point)) {
+        points.push(point.clone());
+      }
+    }
+
+    function ensureLoopClosure(points) {
+      if (points.length < 2) return;
+      const first = points[0];
+      const last = points[points.length - 1];
+      if (areVectorsNear(first, last)) {
+        points.pop();
+      }
+    }
+
+    function areVectorsNear(a, b, epsilon = 1e-5) {
+      return (
+        Math.abs(a.x - b.x) < epsilon &&
+        Math.abs(a.y - b.y) < epsilon &&
+        Math.abs(a.z - b.z) < epsilon
+      );
+    }
+
+    async function switchTableModel(modelIndex) {
+      if (modelIndex === currentTableModel) return;
+      const modelAsset = MODEL_ASSETS[modelIndex];
+      if (!modelAsset) return;
+
+      const requestId = ++tableRequestToken;
+      try {
+        const modelURL = await getAssetFileURL(modelAsset.file);
+        if (!modelURL) throw new Error(`Missing asset mapping for ${modelAsset.file}`);
+        const gltf = await gltfLoader.loadAsync(modelURL);
+        if (requestId !== tableRequestToken) {
+          return;
+        }
+
+        const newTable = gltf.scene;
+        newTable.traverse(child => {
+          if (child.isMesh) {
+            child.castShadow = true;
+            child.receiveShadow = true;
+
+            const convertToConstantMaterial = (material) => {
+              if (!material) {
+                return new THREE.MeshBasicMaterial({ color: 0xffffff });
+              }
+              const params = {
+                color: material.color ? material.color.clone() : new THREE.Color(0xffffff),
+                map: material.map || null,
+                transparent: material.transparent,
+                opacity: material.opacity,
+                side: material.side,
+              };
+              return new THREE.MeshBasicMaterial(params);
+            };
+
+            if (Array.isArray(child.material)) {
+              child.material = child.material.map(convertToConstantMaterial);
+            } else {
+              child.material = convertToConstantMaterial(child.material);
+            }
+          }
+        });
+
+        if (modelAsset.scale) {
+          if (Array.isArray(modelAsset.scale)) {
+            newTable.scale.set(modelAsset.scale[0], modelAsset.scale[1], modelAsset.scale[2]);
+          } else {
+            newTable.scale.setScalar(modelAsset.scale);
+          }
+        }
+
+        if (modelAsset.position) {
+          newTable.position.set(modelAsset.position[0], modelAsset.position[1], modelAsset.position[2]);
+        }
+
+        if (typeof modelAsset.offsetY === "number") {
+          newTable.position.y += modelAsset.offsetY;
+        }
+
+        if (modelAsset.rotation) {
+          newTable.rotation.set(modelAsset.rotation[0], modelAsset.rotation[1], modelAsset.rotation[2]);
+        }
+
+        tableBaseY = newTable.position.y;
+        clearStampedSplats();
+        scene.add(newTable);
+        if (table) {
+          scene.remove(table);
+        }
+        table = newTable;
+
+        const tableCloth = table.getObjectByName('cover');
+        if (tableCloth) {
+          tableCloth.receiveShadow = true;
+        }
+
+        modelMenuItems.forEach((el, idx) => {
+          el.classList.toggle('active', idx === modelIndex);
+        });
+
+        currentTableModel = modelIndex;
+      } catch (error) {
+        console.error("Failed to load model", modelAsset.file, error);
+      }
+    }
+
+    function translateTable(deltaSeconds) {
+      if (!table || deltaSeconds <= 0) {
+        if (table) table.position.y = tableBaseY;
+        return;
+      }
+      const distance = MOVE_SPEED_UNITS_PER_SEC * deltaSeconds;
+      if (activeMovement.ArrowUp) {
+        table.position.x += distance;
+      }
+      if (activeMovement.ArrowDown) {
+        table.position.x -= distance;
+      }
+      if (activeMovement.ArrowLeft) {
+        table.position.z -= distance;
+      }
+      if (activeMovement.ArrowRight) {
+        table.position.z += distance;
+      }
+      table.position.y = tableBaseY;
+    }
+
+    function getActiveFoodMesh() {
+      if (fadeInTime !== null && nextFood) {
+        return nextFood;
+      }
+      if (food) {
+        return food;
+      }
+      return nextFood;
+    }
+
+    function clonePackedSplatsFrom(mesh) {
+      const sourcePacked = mesh?.packedSplats;
+      if (!sourcePacked || !sourcePacked.packedArray) {
+        return null;
+      }
+
+      const extraClone = {};
+      for (const [key, value] of Object.entries(sourcePacked.extra ?? {})) {
+        if (ArrayBuffer.isView(value) && typeof value.slice === "function") {
+          extraClone[key] = value.slice();
+        } else {
+          extraClone[key] = value;
+        }
+      }
+
+      return new PackedSplats({
+        packedArray: sourcePacked.packedArray.slice(),
+        numSplats: sourcePacked.numSplats,
+        maxSplats: sourcePacked.maxSplats,
+        extra: extraClone,
+        splatEncoding: sourcePacked.splatEncoding,
+      });
+    }
+
+    function stampCurrentSplat() {
+      const active = getActiveFoodMesh();
+      if (!active || !table || !active.isInitialized) {
+        return;
+      }
+      const clonedPacked = clonePackedSplatsFrom(active);
+      if (!clonedPacked) {
+        console.warn("Unable to clone packed splats for stamping.");
+        return;
+      }
+
+      const stamp = new SplatMesh({ packedSplats: clonedPacked });
+      stamp.maxSh = active.maxSh;
+      stamp.worldModifier = active.worldModifier;
+      stamp.objectModifier = active.objectModifier;
+      stamp.enableWorldToView = active.enableWorldToView;
+      stamp.enableViewToObject = active.enableViewToObject;
+      stamp.opacity = active.opacity;
+      stamp.updateGenerator();
+      stamp.scale.copy(active.scale);
+      stamp.position.copy(active.position);
+      stamp.quaternion.copy(active.quaternion);
+
+      scene.add(stamp);
+      table.attach(stamp);
+      stampedSplats.push(stamp);
+    }
+
+    function clearStampedSplats() {
+      stampedSplats.forEach((stamp) => {
+        stamp.removeFromParent();
+        if (stamp.packedSplats) {
+          stamp.packedSplats.dispose();
+        }
+      });
+      stampedSplats.length = 0;
+    }
+
     // Change food from menu link
     function switchToFood(foodIndex) {
 
@@ -210,9 +967,14 @@
       nextFood = splats[foodItem.file];
       nextFood.quaternion.set(1, 0, 0, 0);
 
-      // Customize splat depending on the settings set for this food
-      if (foodItem['offsetY']) nextFood.position.set(0, foodItem.offsetY, 0);
-      nextFood.scale.setScalar(foodItem.scale);
+      if (!nextFood.userData) nextFood.userData = {};
+      const baseScale = foodItem.scale ?? 1;
+      const baseHeight = foodItem.offsetY ?? 0;
+      nextFood.userData.baseScale = baseScale;
+      nextFood.userData.baseHeight = baseHeight;
+      nextFood.userData.baseRotation = 0;
+      nextFood.position.set(0, baseHeight, 0);
+      applySplatTransform(nextFood);
       shadow.nextScale = foodItem.shadowSize;
 
       // Set opacity to 0 to prepare the fade in transition
@@ -230,10 +992,9 @@
       if (IS_MOBILE) document.getElementById('menu').classList.remove('visible');
 
       // toggle menu item
-      const menu_items = document.getElementById('menu_list').children;
-      for (let i = 0; i < menu_items.length; i++) {
-        menu_items[i].classList.toggle('active', foodIndex == i);
-      }
+      foodMenuItems.forEach((el, idx) => {
+        el.classList.toggle('active', foodIndex === idx);
+      });
     }
 
     function easeInOutSine(x) {

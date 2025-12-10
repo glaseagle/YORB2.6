@@ -6,6 +6,18 @@ body {
   font-family: serif;
 }
 
+.rotation-toggle {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+  margin-bottom: 0.75rem;
+}
+
+.rotation-toggle input[type="range"] {
+  width: 100%;
+}
+
 h1 {
   font-family: "Mea Culpa", cursive;
   font-weight: 500;
